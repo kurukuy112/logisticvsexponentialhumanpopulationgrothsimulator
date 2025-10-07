@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Human Population Simulator</title>
+    <!-- Tailwind CSS CDN for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js CDN for plotting the simulation data -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+    <style>
+        /* Apply Inter font and smooth transitions */
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; }
+        .input-control { transition: border-color 0.2s, box-shadow 0.2s; }
+        .input-control:focus { border-color: #0284c7; box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.5); }
+        /* Custom class to manage chart height on all devices */
+        #chart-container { height: 420px; }
+        
+        /* Ensures the chart wrapper spans 2 columns on large screens */
+        @media (min-width: 1024px) {
+            .lg\:col-span-2 { grid-column: span 2 / span 2; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="p-4 sm:p-6 max-w-6xl mx-auto">
+        <header class="mb-6">
+            <h1 class="text-3xl font-bold mb-2 text-gray-800">Human Population Simulator</h1>
+            <p class="text-sm text-gray-600">
+                Interactive simulation of **exponential** vs **logistic** growth. Adjust parameters and observe how growth patterns change.
+            </p>
+        </header>
+
+        <main class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- Simulation Controls Panel -->
+            <section class="bg-white rounded-xl shadow-lg p-5 flex flex-col h-full">
+                <h2 class="text-xl font-semibold mb-4 text-sky-700">Simulation Controls</h2>
+
+                <!-- Input Field: Initial Population (in Billions) -->
+                <label for="initialPopInput" class="block text-sm mb-1 font-medium">Initial Population (in Billions)</label>
+                <input type="number" id="initialPopInput" step="0.1" min="0.001" class="input-control w-full p-2 border border-gray-300 rounded-lg mb-3" />
+                
+                <label for="growthRate" class="block text-sm mb-1 font-medium">Growth Rate $r$ (per year, e.g., 0.012)</label>
+                <input type="number" id="growthRate" step="0.0001" class="input-control w-full p-2 border border-gray-300 rounded-lg mb-3" />
+
+                <div class="flex items-center gap-3 mb-3">
+                    <input id="useLogistic" type="checkbox" class="h-4 w-4 text-sky-600 border-gray-300 rounded focus:ring-sky-500" />
+                    <label for="useLogistic" class="text-sm font-medium text-gray-700">Use **logistic** model (density dependence)</label>
+                </div>
+
+                <!-- Input Field: Carrying Capacity (in Billions) -->
+                <div id="carryingCapacityGroup" class="transition-all duration-300 ease-in-out" style="display: none;">
+                    <label for="carryingCapacityInput" class="block text-sm mb-1 font-medium text-amber-700">Carrying Capacity $K$ (in Billions)</label>
+                    <input type="number" id="carryingCapacityInput" step="1" min="0.1" class="input-control w-full p-2 border border-amber-400 rounded-lg mb-3 focus:border-amber-500" />
+                </div>
+
+                <label for="timeUnit" class="block text-sm mb-1 font-medium">Time Unit for X-axis</label>
+                <select id="timeUnit" class="input-control w-full p-2 border border-gray-300 rounded-lg mb-3">
+                    <option value="months">Months</option>
+                    <option value="years">Years</option>
+                </select>
+
+                <div id="timeStepGroup" class="transition-all duration-300 ease-in-out">
+                    <label for="timeStepMonths" class="block text-sm mb-1 font-medium">Time Step (months)</label>
+                    <select id="timeStepMonths" class="input-control w-full p-2 border border-gray-300 rounded-lg mb-3">
+                        <option value="1">1 month</option>
+                        <option value="3">3 months</option>
+                        <option value="6">6 months</option>
+                    </select>
+                </div>
+
+                <label for="lengthYears" class="block text-sm mb-1 font-medium">Length of Simulation (years)</label>
+                <input type="number" id="lengthYears" min="1" step="1" class="input-control w-full p-2 border border-gray-300 rounded-lg mb-4" />
+
+                <div id="validationMessage" class="text-sm text-red-600 mb-2 font-medium" style="display: none;"></div>
+
+                <div class="flex flex-col gap-3 mt-auto pt-4 border-t border-gray-100">
+                    <button id="runSimulationBtn" class="px-4 py-3 bg-indigo-600 hover:bg-indigo-700 text-white text-lg font-bold rounded-lg shadow-xl transition duration-150 ease-in-out transform hover:scale-[1.01]">
+                        Run Simulation
+                    </button>
+                    <div class="flex gap-3">
+                        <button id="exportCSVBtn" class="flex-1 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white font-semibold rounded-lg shadow-md transition duration-150 ease-in-out transform hover:scale-[1.01]">
+                            Export CSV
+                        </button>
+                        <button id="resetBtn" class="flex-1 px-4 py-2 border border-gray-300 hover:border-gray-400 bg-gray-50 text-gray-700 font-semibold rounded-lg shadow-sm transition duration-150 ease-in-out hover:bg-gray-100">
+                            Reset
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Chart Panel -->
+            <section class="col-span-1 lg:col-span-2 bg-white rounded-xl shadow-lg p-5">
+                <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 border-b pb-3">
+                    <h2 class="text-xl font-semibold text-gray-800">Simulation Chart</h2>
+                    <div id="chart-axes-info" class="text-xs text-gray-500 mt-1 sm:mt-0"></div>
+                </div>
+
+                <div id="chart-container" class="w-full relative">
+                    <canvas id="populationChart"></canvas>
+                </div>
+            </section>
+        </main>
+
+        <footer class="mt-6 text-sm text-gray-500 text-center">
+            Population module simulation (values in individuals).
+        </footer>
+    </div>
+
+    <script>
+        // --- Constants and State ---
+        // Multiplier for inputting values in Billions
+        const BILLION = 1000000000;
+
+        const DEFAULT_STATE = {
+            initialPop: 6.1, // Stored in billions for input
+            growthRate: 0.012,
+            useLogistic: false,
+            carryingCapacity: 12, // Stored in billions for input
+            lengthYears: 50,
+            timeUnit: 'months',
+            timeStepMonths: 1,
+        };
+
+        let state = { ...DEFAULT_STATE };
+        let chartInstance = null;
+        let simulationData = [];
+
+        // --- DOM Element References ---
+        const initialPopInputEl = document.getElementById('initialPopInput'); // Renamed input ID
+        const growthRateEl = document.getElementById('growthRate');
+        const useLogisticEl = document.getElementById('useLogistic');
+        const carryingCapacityInputEl = document.getElementById('carryingCapacityInput'); // Renamed input ID
+        const capacityGroupEl = document.getElementById('carryingCapacityGroup');
+        const timeUnitEl = document.getElementById('timeUnit');
+        const timeStepMonthsEl = document.getElementById('timeStepMonths');
+        const timeStepGroupEl = document.getElementById('timeStepGroup');
+        const lengthYearsEl = document.getElementById('lengthYears');
+        const chartAxesInfoEl = document.getElementById('chart-axes-info');
+        const exportCSVBtn = document.getElementById('exportCSVBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const runSimulationBtn = document.getElementById('runSimulationBtn');
+        const validationMessageEl = document.getElementById('validationMessage');
+        const ctx = document.getElementById('populationChart').getContext('2d');
+
+        // --- Core Simulation Logic ---
+
+        /**
+         * Validates all required numeric inputs.
+         * @returns {string | null} Error message if invalid, otherwise null.
+         */
+        function validateInputs() {
+            const inputs = [
+                { id: 'Initial Population', value: state.initialPop, min: 0.001 },
+                { id: 'Growth Rate', value: state.growthRate, min: -1 }, // Allow negative rate
+                { id: 'Length of Simulation', value: state.lengthYears, min: 1 },
+            ];
+
+            if (state.useLogistic) {
+                inputs.push({ id: 'Carrying Capacity', value: state.carryingCapacity, min: 0.001 });
+            }
+
+            for (const input of inputs) {
+                if (isNaN(input.value) || input.value === null) {
+                    return `${input.id} must be a valid number.`;
+                }
+                if (input.value < input.min) {
+                    return `${input.id} must be greater than or equal to ${input.min}.`;
+                }
+            }
+
+            // Additional check for K vs N0 in logistic model
+            if (state.useLogistic && state.carryingCapacity * BILLION < state.initialPop * BILLION && state.initialPop > 0) {
+                 return "For the logistic model to be meaningful, Carrying Capacity (K) should typically be greater than the Initial Population.";
+            }
+
+            return null;
+        }
+
+        /**
+         * Calculates the population data based on the current state.
+         */
+        function runSimulation() {
+            updateStateFromDOM(); // Ensure state is synced before validation
+
+            // 1. Validation Check
+            const error = validateInputs();
+            if (error) {
+                validationMessageEl.textContent = `Error: ${error}`;
+                validationMessageEl.style.display = 'block';
+                return; // Stop simulation on error
+            }
+
+            // Clear previous error messages
+            validationMessageEl.style.display = 'none';
+
+            // 2. Button Feedback (Temporarily disable)
+            runSimulationBtn.textContent = 'Simulating...';
+            runSimulationBtn.disabled = true;
+
+            // 3. Simulation Calculation
+            // Use values scaled up to actual counts for the calculation
+            const N0_ACTUAL = state.initialPop * BILLION;
+            const K_ACTUAL = state.carryingCapacity * BILLION;
+
+            const stepYears = state.timeUnit === 'years' ? 1 : state.timeStepMonths / 12;
+            const steps = Math.round(state.lengthYears / stepYears);
+            const out = [];
+            let N = N0_ACTUAL;
+            const dt = stepYears;
+
+            for (let i = 0; i <= steps; i++) {
+                const tYears = i * stepYears;
+                
+                let label;
+                if (state.timeUnit === 'years') {
+                    label = `${Math.round(tYears)}`;
+                } else {
+                    label = `${Math.round(tYears * 12)}`;
+                }
+
+                out.push({ t: i, label, year: tYears, N: N });
+
+                if (!state.useLogistic) {
+                    // Exponential Growth
+                    N = N * Math.exp(state.growthRate * dt);
+                } else {
+                    // Logistic Growth (Euler approximation)
+                    N = N + state.growthRate * N * (1 - N / K_ACTUAL) * dt;
+                    if (N < 0) N = 0;
+                }
+            }
+            simulationData = out;
+            renderChart();
+
+            // 4. Reset Button Feedback
+            runSimulationBtn.textContent = 'Run Simulation';
+            runSimulationBtn.disabled = false;
+        }
+
+        // --- Charting Logic (Chart.js) ---
+
+        /**
+         * Creates or updates the Chart.js instance.
+         */
+        function renderChart() {
+            const timeLabel = state.timeUnit === 'years' ? 'years since start' : 'months since start';
+            
+            chartAxesInfoEl.innerHTML = `Y-axis: population • X-axis: ${timeLabel}`;
+
+            const labels = simulationData.map(d => d.label);
+            const dataPoints = simulationData.map(d => d.N);
+            
+            const maxN = dataPoints.length > 0 ? Math.max(...dataPoints) : 1;
+            const yMax = Math.ceil(maxN + Math.max(0.08 * maxN, 500000000));
+            const yMin = Math.min(0, dataPoints.length > 0 ? Math.min(...dataPoints) : 0);
+            
+            const dataConfig = {
+                labels: labels,
+                datasets: [{
+                    label: 'Population (N)',
+                    data: dataPoints,
+                    borderColor: state.useLogistic ? '#f6ad55' : '#2b6cb0', // Amber for logistic
+                    backgroundColor: state.useLogistic ? 'rgba(246, 173, 85, 0.1)' : 'rgba(43, 108, 176, 0.1)',
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    tension: 0.1,
+                }]
+            };
+
+            const config = {
+                type: 'line',
+                data: dataConfig,
+                options: {
+                    maintainAspectRatio: false,
+                    responsive: true,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    return `Population: ${Math.round(context.parsed.y).toLocaleString()} individuals`;
+                                },
+                                title: function(context) {
+                                    const index = context[0].dataIndex;
+                                    const timeValue = simulationData[index].label;
+                                    return `${state.timeUnit === 'years' ? 'Year' : 'Month'}: ${timeValue}`;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            title: {
+                                display: true,
+                                text: timeLabel,
+                                font: { size: 14, weight: '600' }
+                            },
+                            ticks: { autoSkip: true, maxTicksLimit: 20 }
+                        },
+                        y: {
+                            min: yMin,
+                            max: yMax,
+                            title: {
+                                display: true,
+                                text: 'Population (individuals)',
+                                font: { size: 14, weight: '600' }
+                            },
+                            ticks: {
+                                callback: function(value) {
+                                    // Use a simpler format for billions on the Y axis
+                                    if (value >= BILLION) {
+                                        return `${(value / BILLION).toFixed(2)}B`;
+                                    }
+                                    return Number(value).toLocaleString();
+                                }
+                            }
+                        }
+                    },
+                }
+            };
+
+            if (chartInstance) {
+                chartInstance.data = dataConfig;
+                chartInstance.options.scales.x.title.text = timeLabel;
+                chartInstance.options.scales.y.max = yMax;
+                chartInstance.update();
+            } else {
+                chartInstance = new Chart(ctx, config);
+            }
+        }
+
+        // --- UI & Event Handlers ---
+
+        /**
+         * Reads the DOM inputs (in Billions where applicable) and updates the central state object.
+         */
+        function updateStateFromDOM() {
+            // Note: Values in state are now in billions, matching the input field presentation
+            state.initialPop = Number(initialPopInputEl.value);
+            state.growthRate = Number(growthRateEl.value);
+            state.useLogistic = useLogisticEl.checked;
+            state.carryingCapacity = Number(carryingCapacityInputEl.value);
+            state.lengthYears = Number(lengthYearsEl.value);
+            state.timeUnit = timeUnitEl.value;
+            state.timeStepMonths = Number(timeStepMonthsEl.value);
+
+            // Hide/show logistic capacity input
+            capacityGroupEl.style.display = state.useLogistic ? 'block' : 'none';
+            // Hide/show time step if time unit is 'years'
+            timeStepGroupEl.style.display = state.timeUnit === 'months' ? 'block' : 'none';
+
+            // Clear validation message when inputs change
+            validationMessageEl.style.display = 'none';
+        }
+
+        /**
+         * Sets initial values on the DOM elements from the state.
+         */
+        function initializeDOM() {
+            // Set input fields using values stored in state (which are in Billions/rates/years)
+            initialPopInputEl.value = DEFAULT_STATE.initialPop;
+            growthRateEl.value = DEFAULT_STATE.growthRate;
+            useLogisticEl.checked = DEFAULT_STATE.useLogistic;
+            carryingCapacityInputEl.value = DEFAULT_STATE.carryingCapacity;
+            lengthYearsEl.value = DEFAULT_STATE.lengthYears;
+            timeUnitEl.value = DEFAULT_STATE.timeUnit;
+            timeStepMonthsEl.value = DEFAULT_STATE.timeStepMonths;
+            
+            updateStateFromDOM(); // Sync initial DOM values to state
+            runSimulation(); // Initial simulation run on load
+        }
+
+        /**
+         * Attaches all event listeners for user input.
+         */
+        function setupEventListeners() {
+            const controls = document.querySelectorAll('.input-control, input[type="checkbox"]');
+            
+            controls.forEach(control => {
+                // Input changes ONLY update the internal state, they DON'T automatically run the simulation
+                control.addEventListener('input', updateStateFromDOM);
+            });
+
+            // Specific handler for checkbox
+            useLogisticEl.addEventListener('change', updateStateFromDOM);
+
+            // Button handlers
+            runSimulationBtn.addEventListener('click', runSimulation);
+            exportCSVBtn.addEventListener('click', handleExportCSV);
+            resetBtn.addEventListener('click', handleReset);
+        }
+
+        /**
+         * Resets the application state to default values.
+         */
+        function handleReset() {
+            // Reset state object
+            state = { ...DEFAULT_STATE };
+            // Re-initialize DOM inputs and rerun simulation
+            initializeDOM();
+        }
+
+
+        /**
+         * Exports the simulation data as a CSV file.
+         */
+        function handleExportCSV() {
+            if (simulationData.length === 0) {
+                console.error("No data to export.");
+                return;
+            }
+
+            const timeLabel = state.timeUnit === 'years' ? 'years_since_start' : 'months_since_start';
+            
+            const header = ['time_label', timeLabel, 'population_individuals'];
+            const rows = simulationData.map((d) => {
+                // Use the correct time value (years or months)
+                const timeValue = state.timeUnit === 'years' ? d.year : (d.year * 12);
+                // Return data as CSV row
+                return `${d.label},${timeValue.toFixed(4)},${Math.round(d.N)}`;
+            });
+
+            const csv = [header.join(','), ...rows].join('\n');
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = URL.createObjectURL(blob);
+            
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'human_population_simulation.csv';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            
+            URL.revokeObjectURL(url);
+        }
+
+        // --- Initialization ---
+
+        window.onload = () => {
+            initializeDOM();
+            setupEventListeners();
+        };
+
+    </script>
+</body>
+</html>
